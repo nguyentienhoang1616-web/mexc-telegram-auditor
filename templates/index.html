@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telegram Auditor Pro</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+    <div class="glass-container">
+        <header>
+            <h1>Telegram Auditor <span>Pro</span></h1>
+            <p>Rà soát tin nhắn trong cộng đồng MEXC VN</p>
+        </header>
+
+        <main id="app">
+            <!-- Auth Section -->
+            <section id="auth-section" class="card" v-if="!authorized">
+                <h2>🔐 Đăng nhập Telegram</h2>
+                <div v-if="step === 'phone'">
+                    <input type="text" v-model="phone" placeholder="+84...">
+                    <button @click="sendCode" :disabled="loading">Gửi mã xác nhận</button>
+                </div>
+                <div v-if="step === 'code'">
+                    <input type="text" v-model="code" placeholder="Mã 5 số từ Telegram">
+                    <input type="password" v-model="password" placeholder="Mật khẩu 2 lớp (nếu có)"
+                        style="margin-top: 10px;" v-if="passwordRequired">
+                    <button @click="login" :disabled="loading">Đăng nhập</button>
+                </div>
+                <p class="error" v-if="error">{% raw %}{{ error }}{% endraw %}</p>
+            </section>
+
+            <!-- Audit Section -->
+            <section id="audit-section" class="card" v-if="authorized">
+                <div class="form-group">
+                    <label>Account cần check</label>
+                    <div class="custom-dropdown" @click="toggleDropdown">
+                        <div class="selected-text">{% raw %}{{ selectedText }}{% endraw %}</div>
+                        <div class="arrow">▼</div>
+                        <ul class="dropdown-list" v-show="showDropdown">
+                            <li v-for="acc in accounts" :key="acc.username" @click.stop="toggleAccount(acc)">
+                                <input type="checkbox" :checked="isAccountSelected(acc)">
+                                <span>{% raw %}{{ acc.name }} (@{{ acc.username }}){% endraw %}</span>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="date-range">
+                    <div class="form-group">
+                        <label>Từ ngày</label>
+                        <input type="date" v-model="startDate">
+                        <select v-model="startHour">
+                            <option v-for="h in 24" :value="h-1">{% raw %}{{ h-1 }}h00{% endraw %}</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Đến ngày</label>
+                        <input type="date" v-model="endDate">
+                        <select v-model="endHour">
+                            <option v-for="h in 24" :value="h-1">{% raw %}{{ h-1 }}h00{% endraw %}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button class="btn-check" @click="audit" :disabled="loading">
+                    <span v-if="!loading">🚀 CHECK STATS</span>
+                    <span v-else>Đang quét dữ liệu...</span>
+                </button>
+
+                <div class="results" v-if="results">
+                    <h3>Kết quả rà soát:</h3>
+                    <ul>
+                        <li v-for="(count, user) in results" :key="user">
+                            <strong>@{% raw %}{{ user }}{% endraw %}</strong>: <span>{% raw %}{{ count }}{% endraw %}
+                                tin nhắn</span>
+                        </li>
+                    </ul>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Vue.js for light interactions -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script>
+        const { createApp } = Vue;
+        createApp({
+            data() {
+                return {
+                    authorized: false,
+                    loading: false,
+                    step: 'phone',
+                    phone: '',
+                    code: '',
+                    password: '',
+                    phone_code_hash: '',
+                    passwordRequired: false,
+                    error: '',
+                    accounts: [],
+                    selectedAccounts: [],
+                    showDropdown: false,
+                    startDate: new Date().toISOString().split('T')[0],
+                    endDate: new Date().toISOString().split('T')[0],
+                    startHour: 0,
+                    endHour: 23,
+                    results: null
+                }
+            },
+            computed: {
+                selectedText() {
+                    if (this.selectedAccounts.length === 0) return "Chọn account...";
+                    return `${this.selectedAccounts.length} account đã chọn`;
+                }
+            },
+            methods: {
+                async checkAuth() {
+                    const res = await fetch('/api/check_auth');
+                    const data = await res.json();
+                    this.authorized = data.authorized;
+                },
+                async loadAccounts() {
+                    const res = await fetch('/api/accounts');
+                    this.accounts = await res.json();
+                },
+                toggleDropdown() {
+                    this.showDropdown = !this.showDropdown;
+                },
+                toggleAccount(acc) {
+                    const idx = this.selectedAccounts.findIndex(a => a.username === acc.username);
+                    if (idx > -1) this.selectedAccounts.splice(idx, 1);
+                    else this.selectedAccounts.push(acc);
+                },
+                isAccountSelected(acc) {
+                    return this.selectedAccounts.some(a => a.username === acc.username);
+                },
+                async sendCode() {
+                    this.loading = true;
+                    const res = await fetch('/api/send_code', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ phone: this.phone })
+                    });
+                    const data = await res.json();
+                    this.phone_code_hash = data.phone_code_hash;
+                    this.step = 'code';
+                    this.loading = false;
+                },
+                async login() {
+                    this.loading = true;
+                    const res = await fetch('/api/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            phone: this.phone,
+                            code: this.code,
+                            phone_code_hash: this.phone_code_hash,
+                            password: this.password
+                        })
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                        this.authorized = true;
+                    } else {
+                        if (data.error === "PASSWORD_REQUIRED") {
+                            this.passwordRequired = true;
+                            this.error = "Tài khoản của bạn có đặt Mật khẩu 2 lớp. Vui lòng nhập thêm mật khẩu.";
+                        } else {
+                            this.error = data.error;
+                        }
+                    }
+                    this.loading = false;
+                },
+                async audit() {
+                    this.loading = true;
+                    this.results = null;
+                    const res = await fetch('/api/audit', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            usernames: this.selectedAccounts.map(a => a.username),
+                            start_date: this.startDate,
+                            start_hour: this.startHour,
+                            end_date: this.endDate,
+                            end_hour: this.endHour
+                        })
+                    });
+                    const data = await res.json();
+                    this.results = data.results;
+                    this.loading = false;
+                }
+            },
+            created() {
+                this.checkAuth();
+                this.loadAccounts();
+                // Close dropdown on click outside
+                window.onclick = (e) => {
+                    if (!e.target.closest('.custom-dropdown')) this.showDropdown = false;
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+
+</html>
